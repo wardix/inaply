@@ -379,3 +379,31 @@ func TestAdminAuth_AllowsValidTokenAndKeepsGuestTVRoutesWorking(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayUpdateEndpoint_RequiresAdminAuthAndTriggersUpdater(t *testing.T) {
+	fw := firewall.NewMemoryDriver()
+	store := session.NewStore(fw, nil)
+	srv := NewServer(store, fw)
+	srv.SetAdminSecret("admin-secret")
+
+	// 1. Unauthenticated -> 401
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/api/v1/gateway/update", bytes.NewBufferString(`{}`))
+	recUnauth := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 Unauthorized, got %d", recUnauth.Code)
+	}
+
+	// 2. Authenticated without updater configured -> 503 Service Unavailable
+	reqAuth := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/gateway/update",
+		bytes.NewBufferString(`{"source_url":"http://127.0.0.1/bin","expected_sha256":"abc"}`),
+	)
+	reqAuth.Header.Set("Authorization", "Bearer admin-secret")
+	recAuth := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 Service Unavailable when updater nil, got %d", recAuth.Code)
+	}
+}

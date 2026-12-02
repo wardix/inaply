@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -122,6 +123,9 @@ func main() {
 			log.Fatalf("[gateway] invalid -trusted-proxies: %v", err)
 		}
 	}
+	if exePath, err := os.Executable(); err == nil && exePath != "" {
+		apiServer.SetSelfUpdater(ops.NewSelfUpdater(exePath, nil, nil))
+	}
 	httpSrv := &http.Server{
 		Addr:              *httpAddr,
 		Handler:           apiServer.Handler(),
@@ -135,12 +139,32 @@ func main() {
 		}
 	}()
 
-	var cloudClient *cloudsync.Client
-	if *cloudURL != "" && *propertyID != "" && *gatewayToken != "" {
-		cloudClient = cloudsync.NewClient(*cloudURL, *propertyID, *gatewayToken, nil)
-		log.Printf("[cloudsync] enabled for property=%s url=%s", *propertyID, *cloudURL)
+	cURL := strings.TrimSpace(*cloudURL)
+	if cURL == "" {
+		cURL = strings.TrimSpace(os.Getenv("INAPLY_CLOUD_URL"))
 	}
-	watchdog := ops.NewWatchdog(store, 90, func(ip string) bool { return true })
+	pID := strings.TrimSpace(*propertyID)
+	if pID == "" {
+		pID = strings.TrimSpace(os.Getenv("INAPLY_PROPERTY_ID"))
+	}
+	gTok := strings.TrimSpace(*gatewayToken)
+	if gTok == "" {
+		gTok = strings.TrimSpace(os.Getenv("INAPLY_GATEWAY_TOKEN"))
+	}
+
+	var cloudClient *cloudsync.Client
+	if cURL != "" && pID != "" && gTok != "" {
+		cloudClient = cloudsync.NewClient(cURL, pID, gTok, nil)
+		log.Printf("[cloudsync] enabled for property=%s url=%s", pID, cURL)
+	}
+	watchdog := ops.NewWatchdog(store, 3, func(ip string) bool {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, "8009"), 2*time.Second)
+		if err != nil {
+			return false
+		}
+		_ = conn.Close()
+		return true
+	})
 	bgDone := startBackgroundLoops(ctx, store, cloudClient, watchdog, *syncInterval, *watchdogInterval)
 
 	<-ctx.Done()
