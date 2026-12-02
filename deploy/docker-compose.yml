@@ -1,6 +1,44 @@
 version: "3.9"
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: inaply-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: inaply_cms
+      POSTGRES_USER: inaply
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inaply_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../apps/cms/db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inaply -d inaply_cms"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cms:
+    image: oven/bun:1.1-alpine
+    container_name: inaply-cms
+    working_dir: /app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgres://inaply:${POSTGRES_PASSWORD:-inaply_dev_password}@postgres:5432/inaply_cms
+      CMS_SESSION_SECRET: ${CMS_SESSION_SECRET:-dev-cms-session-secret}
+      CMS_PMS_WEBHOOK_SECRET: ${CMS_PMS_WEBHOOK_SECRET:-dev-pms-webhook-secret}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../apps/cms:/app
+    command: sh -c "bun install && bun run dev"
+
   gateway:
     build:
       context: ../services/gateway
@@ -8,6 +46,13 @@ services:
     container_name: inaply-gateway
     network_mode: host
     restart: unless-stopped
+    depends_on:
+      - cms
+    environment:
+      INAPLY_ADMIN_SECRET: ${INAPLY_ADMIN_SECRET:-dev-gateway-admin-secret}
+      INAPLY_CLOUD_URL: ${INAPLY_CLOUD_URL:-http://127.0.0.1:3000}
+      INAPLY_PROPERTY_ID: ${INAPLY_PROPERTY_ID:-prop-1}
+      INAPLY_GATEWAY_TOKEN: ${INAPLY_GATEWAY_TOKEN:-gw-token-1}
     volumes:
       - gateway_state:/var/lib/inaply
     command:
@@ -16,6 +61,12 @@ services:
       - "-ssdp-addr=0.0.0.0:1900"
       - "-state-file=/var/lib/inaply/edge-state.json"
       - "-dry-run=true"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
+  postgres_data:
   gateway_state:
