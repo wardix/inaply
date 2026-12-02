@@ -1,7 +1,7 @@
 -- Phase 6: CMS staff user credentials & revoked session token tracking
 
 CREATE TABLE IF NOT EXISTS cms_users (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     email           TEXT NOT NULL UNIQUE,
     password_hash   TEXT NOT NULL,
     role            TEXT NOT NULL CHECK (role IN ('super_admin', 'partner_admin', 'hotel_gm', 'hotel_marketing', 'hotel_fo', 'noc_support')),

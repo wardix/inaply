@@ -360,7 +360,7 @@ func (s *Store) ApplyCloudDelta(delta *cloudsync.Delta) bool {
 		}
 	}
 	s.lastSyncSeq = delta.Seq
-	s.persistLocked()
+	_ = s.persistLocked()
 	s.mu.Unlock()
 
 	for _, roomNum := range delta.ForceCheckoutRooms {

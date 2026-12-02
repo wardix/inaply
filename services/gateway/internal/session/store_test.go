@@ -281,7 +281,7 @@ func TestSignageDevice_RejectsPairViaPortalAndPairViaPIN(t *testing.T) {
 	fw := firewall.NewMemoryDriver()
 	store := NewStore(fw, nil)
 	store.SeedDemoProperty()
-	store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
+	_, _ = store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
 
 	// Mark room 301's receiver as signage mode
 	store.UpsertReceiver(models.ReceiverDevice{
@@ -344,8 +344,8 @@ func TestMeetingRoomIsolation(t *testing.T) {
 	// Seed Meeting Room A and Meeting Room B with meeting_room projectors
 	store.UpsertRoom(models.Room{RoomNumber: "MEETING-A", CurrentPIN: "111111", PINExpires: time.Now().Add(time.Hour)})
 	store.UpsertRoom(models.Room{RoomNumber: "MEETING-B", CurrentPIN: "222222", PINExpires: time.Now().Add(time.Hour)})
-	store.CheckIn("MEETING-A", "Summit Organizer", models.SegmentCorporate, time.Now().Add(2*time.Hour))
-	store.CheckIn("MEETING-B", "Wedding Organizer", models.SegmentCorporate, time.Now().Add(2*time.Hour))
+	_, _ = store.CheckIn("MEETING-A", "Summit Organizer", models.SegmentCorporate, time.Now().Add(2*time.Hour))
+	_, _ = store.CheckIn("MEETING-B", "Wedding Organizer", models.SegmentCorporate, time.Now().Add(2*time.Hour))
 
 	store.UpsertReceiver(models.ReceiverDevice{
 		DeviceID:   "proj-meeting-a",
@@ -411,7 +411,7 @@ func TestStore_ApplyCloudDeltaIsIdempotentAndSyncsReceivers(t *testing.T) {
 	fw := firewall.NewMemoryDriver()
 	store := NewStore(fw, nil)
 	store.SeedDemoProperty()
-	store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
+	_, _ = store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
 	if _, err := store.PairViaPortal("301", "Alice", "10.10.30.10", "aa:bb:cc:00:00:01"); err != nil {
 		t.Fatalf("PairViaPortal failed: %v", err)
 	}
