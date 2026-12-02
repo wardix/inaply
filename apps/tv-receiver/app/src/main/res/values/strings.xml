@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="restriction_gateway_base_url_title">Gateway Base URL</string>
+    <string name="restriction_gateway_base_url_desc">Base URL of the hotel On-Premise Gateway</string>
+    <string name="restriction_device_id_title">Receiver Device ID</string>
+    <string name="restriction_device_id_desc">Unique receiver identifier assigned to this TV</string>
+</resources>
