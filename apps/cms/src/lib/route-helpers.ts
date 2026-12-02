@@ -1,8 +1,16 @@
 import { createCmsApiHandlers, type ApiResponse } from "./cms-api-routes";
+import { verifyCsrfForRequest } from "./cms-auth";
 import { getCmsRepository } from "./cms-runtime";
 
 export function getHandlers() {
   return createCmsApiHandlers(getCmsRepository());
+}
+
+export function enforceCsrf(request: Request): Response | null {
+  if (!verifyCsrfForRequest(request)) {
+    return Response.json({ error: "csrf_token_invalid" }, { status: 403 });
+  }
+  return null;
 }
 
 export async function readJsonBody<T extends Record<string, unknown>>(

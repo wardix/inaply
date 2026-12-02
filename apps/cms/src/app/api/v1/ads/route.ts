@@ -1,6 +1,6 @@
 import type { GuestSegment } from "@/lib/ads-campaign";
 import { authenticateRequest } from "@/lib/cms-auth";
-import { getHandlers, readJsonBody, toNextResponse } from "@/lib/route-helpers";
+import { enforceCsrf, getHandlers, readJsonBody, toNextResponse } from "@/lib/route-helpers";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,8 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  const csrfErr = enforceCsrf(request);
+  if (csrfErr) return csrfErr;
   const session = authenticateRequest(request);
   const body = await readJsonBody<{
     id?: string;
