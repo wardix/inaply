@@ -39,7 +39,7 @@ export function getCmsRepository(): CmsRepository {
     return holder.repo;
   }
 
-  const databaseUrl = process.env.DATABASE_URL;
+  const databaseUrl = (process.env.DATABASE_URL ?? "").trim();
   if (databaseUrl) {
     const pool = new Pool({ connectionString: databaseUrl });
     const sql: SqlExecutor = {
@@ -51,6 +51,12 @@ export function getCmsRepository(): CmsRepository {
     holder.pool = pool;
     holder.repo = createPgCmsRepository(sql);
     return holder.repo;
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "DATABASE_URL is required when NODE_ENV=production; refusing to fall back to in-memory repository"
+    );
   }
 
   holder.repo = createInMemoryCmsRepository();
