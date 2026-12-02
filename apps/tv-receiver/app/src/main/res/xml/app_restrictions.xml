@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="gateway_base_url"
+        android:title="@string/restriction_gateway_base_url_title"
+        android:description="@string/restriction_gateway_base_url_desc"
+        android:restrictionType="string"
+        android:defaultValue="http://192.168.10.1:8080" />
+    <restriction
+        android:key="device_id"
+        android:title="@string/restriction_device_id_title"
+        android:description="@string/restriction_device_id_desc"
+        android:restrictionType="string"
+        android:defaultValue="tv-301-main" />
+</restrictions>

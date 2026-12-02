@@ -9,7 +9,8 @@ data class BackdropAd(
     val title: String,
     val mediaUrl: String,
     val ctaUrl: String?,
-    val durationSec: Int
+    val durationSec: Int,
+    val mimeType: String? = null
 )
 
 data class BackdropMessage(
@@ -18,6 +19,12 @@ data class BackdropMessage(
     val body: String,
     val priority: String,
     val showAsOverlay: Boolean
+)
+
+data class OtaMetadata(
+    val version: String,
+    val apkUrl: String,
+    val sha256: String
 )
 
 data class TVBackdropState(
@@ -35,6 +42,10 @@ data class TVBackdropState(
     val resetEpoch: Long,
     val mode: String = "room_tv",
     val orientation: String = "landscape",
+    val deviceStatus: String = "idle",
+    val mirrorSessionId: String? = null,
+    val mirrorProtocol: String? = null,
+    val ota: OtaMetadata? = null,
     val ads: List<BackdropAd> = emptyList(),
     val messages: List<BackdropMessage> = emptyList()
 )
@@ -45,7 +56,8 @@ data class TVBackdropState(
  */
 class GatewaySyncClient(
     private val gatewayBaseUrl: String,
-    private val deviceId: String
+    private val deviceId: String,
+    private val postJson: (url: String, body: String) -> Int = ::defaultPostJson
 ) {
     fun fetchRawStateJson(): String {
         val url = URL("$gatewayBaseUrl/api/v1/tv/state?device_id=$deviceId")
@@ -59,7 +71,36 @@ class GatewaySyncClient(
 
     fun fetchState(): TVBackdropState = parseStateJson(fetchRawStateJson())
 
+    fun sendHeartbeat(
+        status: String,
+        appVersion: String,
+        hdmiCecAttached: Boolean
+    ): Boolean {
+        val payload = JSONObject().apply {
+            put("device_id", deviceId)
+            put("status", status)
+            put("app_version", appVersion)
+            put("hdmi_cec_attached", hdmiCecAttached)
+        }
+        return runCatching {
+            val code = postJson("$gatewayBaseUrl/api/v1/tv/heartbeat", payload.toString())
+            code in 200..299
+        }.getOrDefault(false)
+    }
+
     companion object {
+        private fun defaultPostJson(targetUrl: String, body: String): Int {
+            val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 3000
+                readTimeout = 3000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            conn.outputStream.bufferedWriter().use { it.write(body) }
+            return conn.responseCode
+        }
+
         fun parseStateJson(json: String): TVBackdropState {
             val obj = JSONObject(json)
             val adsList = mutableListOf<BackdropAd>()
@@ -73,7 +114,8 @@ class GatewaySyncClient(
                             title = item.optString("title", ""),
                             mediaUrl = item.optString("media_url", ""),
                             ctaUrl = if (item.isNull("cta_url")) null else item.optString("cta_url", "").ifBlank { null },
-                            durationSec = item.optInt("duration_sec", 15)
+                            durationSec = item.optInt("duration_sec", 15),
+                            mimeType = if (item.isNull("mime_type")) null else item.optString("mime_type", "").ifBlank { null }
                         )
                     )
                 }
@@ -96,6 +138,20 @@ class GatewaySyncClient(
                 }
             }
 
+            val otaObj = obj.optJSONObject("ota")
+            val otaMeta = if (otaObj != null) {
+                val ver = otaObj.optString("version", "")
+                val apkUrl = otaObj.optString("apk_url", "")
+                val sha = otaObj.optString("sha256", "")
+                if (ver.isNotBlank() && apkUrl.isNotBlank() && sha.isNotBlank()) {
+                    OtaMetadata(version = ver, apkUrl = apkUrl, sha256 = sha)
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+
             return TVBackdropState(
                 roomNumber = obj.optString("room_number", ""),
                 deviceId = obj.optString("device_id", ""),
@@ -111,6 +167,10 @@ class GatewaySyncClient(
                 resetEpoch = obj.optLong("reset_epoch", 0L),
                 mode = obj.optString("mode", "room_tv").ifBlank { "room_tv" },
                 orientation = obj.optString("orientation", "landscape").ifBlank { "landscape" },
+                deviceStatus = obj.optString("device_status", "idle").ifBlank { "idle" },
+                mirrorSessionId = if (obj.isNull("mirror_session_id")) null else obj.optString("mirror_session_id", "").ifBlank { null },
+                mirrorProtocol = if (obj.isNull("mirror_protocol")) null else obj.optString("mirror_protocol", "").ifBlank { null },
+                ota = otaMeta,
                 ads = adsList,
                 messages = msgList
             )
