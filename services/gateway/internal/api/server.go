@@ -13,6 +13,7 @@ import (
 	"github.com/inaply/gateway/internal/assets"
 	"github.com/inaply/gateway/internal/firewall"
 	"github.com/inaply/gateway/internal/models"
+	"github.com/inaply/gateway/internal/ops"
 	"github.com/inaply/gateway/internal/portal"
 	"github.com/inaply/gateway/internal/session"
 )
@@ -25,6 +26,7 @@ type Server struct {
 	portalSecret   string
 	adminSecret    string
 	assetCache     *assets.Cache
+	selfUpdater    *ops.SelfUpdater
 	trustedProxies []*net.IPNet
 }
 
@@ -72,6 +74,11 @@ func (s *Server) SetTrustedProxies(cidrsOrIPs []string) error {
 	}
 	s.trustedProxies = nets
 	return nil
+}
+
+// SetSelfUpdater configures the OTA self-updater for POST /api/v1/gateway/update.
+func (s *Server) SetSelfUpdater(u *ops.SelfUpdater) {
+	s.selfUpdater = u
 }
 
 // SetAdminSecret configures the shared secret for FO, PMS, and admin endpoints.
@@ -139,6 +146,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/v1/messages", s.requireAdminAuth(s.handleMessages))
 	s.mux.HandleFunc("/api/v1/ads", s.requireAdminAuth(s.handleAds))
 	s.mux.HandleFunc("/api/v1/gateway/status", s.requireAdminAuth(s.handleGatewayStatus))
+	s.mux.HandleFunc("/api/v1/gateway/update", s.requireAdminAuth(s.handleGatewayUpdate))
 
 	// Lightweight interactive demo UIs for Captive Portal, QR/PIN Fallback, and Front Office
 	s.mux.HandleFunc("/portal", s.handlePortalPage)
@@ -370,6 +378,30 @@ func (s *Server) handleFrontOfficePage(w http.ResponseWriter, r *http.Request) {
 		"Sessions": sessions,
 		"Rules":    s.fw.ActiveRules(),
 	})
+}
+
+func (s *Server) handleGatewayUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if s.selfUpdater == nil {
+		writeError(w, http.StatusServiceUnavailable, "self updater not configured")
+		return
+	}
+	var req struct {
+		SourceURL      string `json:"source_url"`
+		ExpectedSHA256 string `json:"expected_sha256"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if err := s.selfUpdater.Apply(req.SourceURL, req.ExpectedSHA256); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
 func (s *Server) isTrustedProxy(remoteAddr string) bool {
