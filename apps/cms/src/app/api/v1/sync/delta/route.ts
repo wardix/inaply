@@ -1,8 +1,6 @@
-import { createCmsApiHandlers } from "@/lib/cms-api-routes";
-import { createInMemoryCmsRepository } from "@/lib/cms-repository";
+import { getHandlers, toNextResponse } from "@/lib/route-helpers";
 
-const repo = createInMemoryCmsRepository();
-const handlers = createCmsApiHandlers(repo);
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
@@ -10,11 +8,11 @@ export async function GET(request: Request): Promise<Response> {
   const propertyId = request.headers.get("x-property-id") ?? "";
   const gatewayToken = request.headers.get("x-gateway-token");
 
-  const res = await handlers.syncDelta({
+  const res = await getHandlers().syncDelta({
     gatewayToken,
     propertyId,
     sinceSeq,
   });
 
-  return Response.json(res.body, { status: res.status });
+  return toNextResponse(res);
 }

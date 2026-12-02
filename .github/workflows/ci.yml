@@ -50,13 +50,14 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.check.outputs.ready == 'true'
 
-      - name: Install, typecheck, and test CMS
+      - name: Install, typecheck, test, and build CMS
         if: steps.check.outputs.ready == 'true'
         working-directory: apps/cms
         run: |
           bun install --frozen-lockfile || bun install
           bun run typecheck
           bun test
+          bun run build
 
   tv-receiver-test:
     name: tv-receiver-test

@@ -45,9 +45,32 @@ CREATE TABLE rooms (
     room_number     TEXT NOT NULL,
     floor           TEXT,
     segment         TEXT NOT NULL DEFAULT 'leisure', -- leisure | corporate | vip
+    status          TEXT NOT NULL DEFAULT 'vacant' CHECK (status IN ('vacant', 'occupied')),
+    guest_name      TEXT,
+    checkout_at     TIMESTAMPTZ,
+    pms_resv_id     TEXT,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (property_id, room_number)
 );
+
+CREATE TABLE gateway_tokens (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id     UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    token_hash      TEXT NOT NULL UNIQUE,
+    expires_at      TIMESTAMPTZ,
+    revoked_at      TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_gateway_tokens_property ON gateway_tokens(property_id);
+
+CREATE TABLE cloud_sync_events (
+    seq             BIGSERIAL PRIMARY KEY,
+    property_id     UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    event_type      TEXT NOT NULL, -- force_checkout | ad_campaign | guest_message
+    payload         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_cloud_sync_events_property_seq ON cloud_sync_events(property_id, seq);
 
 CREATE TABLE receivers (
     id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -139,7 +162,8 @@ CREATE TABLE signage_schedules (
     start_hour  INT NOT NULL CHECK (start_hour >= 0 AND start_hour < 24),
     end_hour    INT NOT NULL CHECK (end_hour > 0 AND end_hour <= 24),
     CHECK (end_hour > start_hour),
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (property_id, zone, start_hour, end_hour)
 );
 CREATE INDEX idx_signage_schedules_property ON signage_schedules(property_id, zone);
 
@@ -186,3 +210,47 @@ CREATE TABLE iptv_channels (
     UNIQUE(property_id, channel_id)
 );
 CREATE INDEX idx_iptv_channels_property ON iptv_channels(property_id);
+
+-- ============================================================
+-- Phase 5: Audit Logs, Analytics Telemetry, QR Clicks & Invoices
+-- ============================================================
+
+CREATE TABLE fo_audit_logs (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    actor_id    TEXT NOT NULL,
+    room_id     TEXT NOT NULL,
+    action      TEXT NOT NULL CHECK (action IN ('check_in', 'room_move', 'extend_stay', 'check_out')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_fo_audit_logs_property ON fo_audit_logs(property_id, created_at DESC);
+
+CREATE TABLE analytics_events (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id      UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    protocol         TEXT NOT NULL,
+    session_duration INT NOT NULL CHECK (session_duration >= 0),
+    ad_id            TEXT,
+    occurred_at      TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX idx_analytics_events_property_date ON analytics_events(property_id, occurred_at);
+
+CREATE TABLE qr_clicks (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    ad_id       TEXT NOT NULL,
+    clicked_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_qr_clicks_property_ad ON qr_clicks(property_id, ad_id);
+
+CREATE TABLE partner_invoices (
+    invoice_id           TEXT PRIMARY KEY,
+    partner_id           UUID NOT NULL REFERENCES partners(id) ON DELETE CASCADE,
+    period               TEXT NOT NULL,
+    gross_total_minor    BIGINT NOT NULL CHECK (gross_total_minor >= 0),
+    discount_total_minor BIGINT NOT NULL CHECK (discount_total_minor >= 0),
+    net_total_minor      BIGINT NOT NULL CHECK (net_total_minor >= 0),
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (partner_id, period)
+);
+CREATE INDEX idx_partner_invoices_partner ON partner_invoices(partner_id);

@@ -8,6 +8,8 @@ edge-state.json
 node_modules/
 .next/
 dist/
+*.tsbuildinfo
+next-env.d.ts
 
 # Android / Gradle
 apps/tv-receiver/.gradle/
