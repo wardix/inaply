@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -42,30 +41,35 @@ func main() {
 	watchdogInterval := flag.Duration("watchdog-interval", 30*time.Second, "Receiver watchdog probe interval")
 	flag.Parse()
 
+	logger := ops.NewJSONLogger(os.Stdout)
+
 	var fw firewall.Driver
+	driverName := "memory"
 	if *dryRun || *fwMode != "nftables" {
 		fw = firewall.NewMemoryDriver()
-		log.Printf("[gateway] firewall driver: memory (dry-run)")
+		logger.Info("gateway", "initialized firewall driver", map[string]interface{}{"driver": "memory", "dry_run": true})
 	} else {
 		fw = firewall.NewNftablesDriver(nil)
-		log.Printf("[gateway] firewall driver: nftables (inet inaply)")
+		driverName = "nftables"
+		logger.Info("gateway", "initialized firewall driver", map[string]interface{}{"driver": "nftables", "table": "inet inaply"})
 	}
 
+	health := ops.NewHealthRegistry(driverName)
 	edgeStore := edge.NewFileStore(*stateFile)
 	store := session.NewStore(fw, edgeStore.Save)
 
 	if snap, err := edgeStore.Load(); err == nil {
 		if loadErr := store.LoadSnapshot(*snap); loadErr != nil {
-			log.Printf("[gateway] failed restoring edge snapshot (%v), seeding demo property", loadErr)
+			logger.Warn("gateway", "failed restoring edge snapshot, seeding demo property", map[string]interface{}{"error": loadErr.Error()})
 			store.SeedDemoProperty()
 		} else {
-			log.Printf("[gateway] restored edge snapshot from %s", *stateFile)
+			logger.Info("gateway", "restored edge snapshot", map[string]interface{}{"state_file": *stateFile})
 		}
 	} else {
 		if !errors.Is(err, os.ErrNotExist) {
-			log.Printf("[gateway] could not read edge snapshot (%v), seeding demo property", err)
+			logger.Warn("gateway", "could not read edge snapshot, seeding demo property", map[string]interface{}{"error": err.Error()})
 		} else {
-			log.Printf("[gateway] fresh start: seeding demo hotel property (rooms 301, 302, 501)")
+			logger.Info("gateway", "fresh start: seeding demo hotel property (rooms 301, 302, 501)", nil)
 		}
 		store.SeedDemoProperty()
 	}
@@ -83,7 +87,7 @@ func main() {
 				return
 			case now := <-ticker.C:
 				if expired := store.ExpireStale(now); expired > 0 {
-					log.Printf("[janitor] cleared %d expired guest sessions", expired)
+					logger.Info("janitor", "cleared expired guest sessions", map[string]interface{}{"count": expired})
 				}
 			}
 		}
@@ -91,21 +95,24 @@ func main() {
 
 	mdnsProxy := mdns.NewProxy(store)
 	go func() {
-		log.Printf("[mdns] proxy listening on %s", *mdnsAddr)
+		logger.Info("mdns", "proxy listening", map[string]interface{}{"addr": *mdnsAddr})
 		if err := mdnsProxy.Serve(ctx, *mdnsAddr); err != nil && ctx.Err() == nil {
-			log.Printf("[mdns] stopped with error: %v", err)
+			health.SetComponentStatus("mdns", false, err.Error())
+			logger.Error("mdns", "proxy stopped with error", map[string]interface{}{"error": err.Error()})
 		}
 	}()
 
 	ssdpResp := ssdp.NewResponder(store)
 	go func() {
-		log.Printf("[ssdp] responder listening on %s", *ssdpAddr)
+		logger.Info("ssdp", "responder listening", map[string]interface{}{"addr": *ssdpAddr})
 		if err := ssdpResp.Serve(ctx, *ssdpAddr); err != nil && ctx.Err() == nil {
-			log.Printf("[ssdp] stopped with error: %v", err)
+			health.SetComponentStatus("ssdp", false, err.Error())
+			logger.Error("ssdp", "responder stopped with error", map[string]interface{}{"error": err.Error()})
 		}
 	}()
 
 	apiServer := api.NewServer(store, fw)
+	apiServer.SetHealthRegistry(health)
 	if portalSecret := os.Getenv("INAPLY_PORTAL_SECRET"); portalSecret != "" {
 		apiServer.SetPortalWebhookSecret(portalSecret)
 	}
@@ -116,11 +123,12 @@ func main() {
 	}
 	if *assetsDir != "" {
 		apiServer.SetAssetCache(assets.NewCache(*assetsDir, nil))
-		log.Printf("[assets] serving local LAN cache from %s at /assets/", *assetsDir)
+		logger.Info("assets", "serving local LAN cache", map[string]interface{}{"dir": *assetsDir})
 	}
 	if *trustedProxies != "" {
 		if err := apiServer.SetTrustedProxies(strings.Split(*trustedProxies, ",")); err != nil {
-			log.Fatalf("[gateway] invalid -trusted-proxies: %v", err)
+			logger.Error("gateway", "invalid -trusted-proxies", map[string]interface{}{"error": err.Error()})
+			os.Exit(1)
 		}
 	}
 	if exePath, err := os.Executable(); err == nil && exePath != "" {
@@ -133,9 +141,10 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[http] portal/API listening on %s (Portal: /portal, PIN: /pair, FO: /fo)", *httpAddr)
+		logger.Info("http", "portal/API listening", map[string]interface{}{"addr": *httpAddr})
 		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("[http] server failed: %v", err)
+			logger.Error("http", "server failed", map[string]interface{}{"error": err.Error()})
+			os.Exit(1)
 		}
 	}()
 
@@ -155,7 +164,7 @@ func main() {
 	var cloudClient *cloudsync.Client
 	if cURL != "" && pID != "" && gTok != "" {
 		cloudClient = cloudsync.NewClient(cURL, pID, gTok, nil)
-		log.Printf("[cloudsync] enabled for property=%s url=%s", pID, cURL)
+		logger.Info("cloudsync", "enabled", map[string]interface{}{"property_id": pID, "url": cURL})
 	}
 	watchdog := ops.NewWatchdog(store, 3, func(ip string) bool {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip, "8009"), 2*time.Second)
@@ -165,10 +174,10 @@ func main() {
 		_ = conn.Close()
 		return true
 	})
-	bgDone := startBackgroundLoops(ctx, store, cloudClient, watchdog, *syncInterval, *watchdogInterval)
+	bgDone := startBackgroundLoopsWithObserver(ctx, store, cloudClient, watchdog, *syncInterval, *watchdogInterval, health, logger)
 
 	<-ctx.Done()
-	log.Printf("[gateway] shutting down gracefully...")
+	logger.Info("gateway", "shutting down gracefully", nil)
 	<-bgDone
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -183,23 +192,55 @@ func startBackgroundLoops(
 	syncInterval time.Duration,
 	watchdogInterval time.Duration,
 ) <-chan struct{} {
+	return startBackgroundLoopsWithObserver(ctx, store, cloudClient, watchdog, syncInterval, watchdogInterval, nil, nil)
+}
+
+func startBackgroundLoopsWithObserver(
+	ctx context.Context,
+	store *session.Store,
+	cloudClient *cloudsync.Client,
+	watchdog *ops.Watchdog,
+	syncInterval time.Duration,
+	watchdogInterval time.Duration,
+	health *ops.HealthRegistry,
+	logger *ops.JSONLogger,
+) <-chan struct{} {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 
 	if cloudClient != nil && syncInterval > 0 {
 		wg.Add(1)
+		maxBackoff := syncInterval * 8
+		if maxBackoff < 5*time.Minute && syncInterval >= time.Second {
+			maxBackoff = 5 * time.Minute
+		}
+		backoff := cloudsync.NewBackoff(syncInterval, maxBackoff, 0.2, nil)
 		go func() {
 			defer wg.Done()
-			ticker := time.NewTicker(syncInterval)
-			defer ticker.Stop()
+			wait := syncInterval
 			for {
+				timer := time.NewTimer(wait)
 				select {
 				case <-ctx.Done():
+					timer.Stop()
 					return
-				case <-ticker.C:
-					if delta, err := cloudClient.PullDelta(store.LastSyncSeq()); err == nil {
-						store.ApplyCloudDelta(delta)
+				case <-timer.C:
+					delta, err := cloudClient.PullDelta(store.LastSyncSeq())
+					if err != nil {
+						nextWait := backoff.NextDelay()
+						health.RecordCloudSyncFailure(err, time.Now())
+						logger.Error("cloudsync", "pull delta failed; backing off", map[string]interface{}{
+							"error":                err.Error(),
+							"consecutive_failures": backoff.ConsecutiveFailures(),
+							"retry_in_ms":          nextWait.Milliseconds(),
+						})
+						wait = nextWait
+						continue
 					}
+					store.ApplyCloudDelta(delta)
+					backoff.Reset()
+					health.RecordCloudSyncSuccess(time.Now())
+					wait = syncInterval
 				}
 			}
 		}()

@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,13 +29,17 @@ type Server struct {
 	assetCache     *assets.Cache
 	selfUpdater    *ops.SelfUpdater
 	trustedProxies []*net.IPNet
+	pairLimiter    *RateLimiter
+	health         *ops.HealthRegistry
 }
 
 func NewServer(store *session.Store, fw firewall.Driver) *Server {
 	s := &Server{
-		store: store,
-		fw:    fw,
-		mux:   http.NewServeMux(),
+		store:       store,
+		fw:          fw,
+		mux:         http.NewServeMux(),
+		pairLimiter: NewRateLimiter(15, time.Minute, nil),
+		health:      ops.NewHealthRegistry("memory"),
 	}
 	s.SetPortalWebhookSecret("")
 	s.routes()
@@ -86,6 +91,38 @@ func (s *Server) SetAdminSecret(secret string) {
 	s.adminSecret = secret
 }
 
+// SetPairingRateLimit configures per-IP/MAC rate limiting on public pairing endpoints.
+func (s *Server) SetPairingRateLimit(maxAttempts int, window time.Duration) {
+	s.pairLimiter = NewRateLimiter(maxAttempts, window, nil)
+}
+
+// SetHealthRegistry attaches the gateway's live health & metrics registry.
+func (s *Server) SetHealthRegistry(hr *ops.HealthRegistry) {
+	if hr != nil {
+		s.health = hr
+	}
+}
+
+func (s *Server) enforcePairingRateLimit(w http.ResponseWriter, guestIP, guestMAC string) bool {
+	if s.pairLimiter == nil {
+		return true
+	}
+	key := strings.TrimSpace(guestIP)
+	if mac := strings.ToLower(strings.TrimSpace(guestMAC)); mac != "" {
+		key = key + "|" + mac
+	}
+	ok, retryAfter := s.pairLimiter.Allow(key)
+	if !ok {
+		if s.health != nil {
+			s.health.IncPairingRateLimited()
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds())))
+		writeError(w, http.StatusTooManyRequests, "too many pairing attempts; please retry later")
+		return false
+	}
+	return true
+}
+
 func (s *Server) requireAdminAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.adminSecret == "" {
@@ -125,6 +162,8 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("/healthz", s.handleHealth)
+	s.mux.HandleFunc("/readyz", s.handleReady)
+	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/api/v1/pair/portal", s.handlePairPortal)
 	s.mux.HandleFunc("/api/v1/guest/disconnect", s.handleGuestDisconnect)
 	s.mux.HandleFunc("/api/v1/portal/webhook/", func(w http.ResponseWriter, r *http.Request) {
@@ -155,7 +194,25 @@ func (s *Server) routes() {
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	report := s.health.Snapshot(len(s.fw.ActiveRules()))
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	report := s.health.Snapshot(len(s.fw.ActiveRules()))
+	statusCode := http.StatusOK
+	if report.Status != "ok" {
+		statusCode = http.StatusServiceUnavailable
+	}
+	writeJSON(w, statusCode, report)
+}
+
+func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	rooms, sessions, receivers := s.store.ListRoomsAndSessions()
+	metrics := s.health.PrometheusMetrics(len(rooms), len(sessions), len(receivers), len(s.fw.ActiveRules()))
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(metrics))
 }
 
 func (s *Server) handlePairPortal(w http.ResponseWriter, r *http.Request) {
@@ -174,6 +231,9 @@ func (s *Server) handlePairPortal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	guestIP := s.resolveClientIP(req.GuestIP, r)
+	if !s.enforcePairingRateLimit(w, guestIP, req.GuestMAC) {
+		return
+	}
 	res, err := s.store.PairViaPortal(req.RoomNumber, req.GuestName, guestIP, req.GuestMAC)
 	if err != nil {
 		writeDomainError(w, err)
@@ -197,6 +257,9 @@ func (s *Server) handlePairPIN(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	guestIP := s.resolveClientIP(req.GuestIP, r)
+	if !s.enforcePairingRateLimit(w, guestIP, req.GuestMAC) {
+		return
+	}
 	res, err := s.store.PairViaPIN(req.PIN, guestIP, req.GuestMAC)
 	if err != nil {
 		writeDomainError(w, err)
