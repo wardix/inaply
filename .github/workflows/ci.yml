@@ -7,9 +7,32 @@ on:
     branches: [main]
 
 jobs:
-  gateway-test:
-    name: gateway-test
+  contract-validation:
+    name: contract-validation
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Run OpenAPI validator unit tests
+        run: PYTHONPATH=contracts python3 -m unittest contracts/test_validate_openapi.py
+
+      - name: Validate contracts/api-v1.yaml (OpenAPI 3.0.3)
+        run: python3 contracts/validate_openapi.py contracts/api-v1.yaml
+
+  gateway-test:
+    name: gateway-test (Go ${{ matrix.go-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go-version: ["1.18", "1.22"]
     defaults:
       run:
         working-directory: services/gateway
@@ -18,11 +41,18 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.18"
+          go-version: ${{ matrix.go-version }}
           cache-dependency-path: services/gateway/go.mod
 
       - name: Vet Go packages
         run: go vet ./...
+
+      - name: Run golangci-lint
+        if: matrix.go-version == '1.22'
+        uses: golangci/golangci-lint-action@v6
+        with:
+          working-directory: services/gateway
+          version: v1.61
 
       - name: Run Go race tests with coverage
         run: |
@@ -35,6 +65,20 @@ jobs:
   cms-test:
     name: cms-test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: inaply_ci
+          POSTGRES_USER: inaply
+          POSTGRES_PASSWORD: inaply_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U inaply -d inaply_ci"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     steps:
       - uses: actions/checkout@v4
 
@@ -50,12 +94,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: steps.check.outputs.ready == 'true'
 
-      - name: Install, typecheck, test, and build CMS
+      - name: Install, migrate, lint, typecheck, test (incl. PostgreSQL), and build CMS
         if: steps.check.outputs.ready == 'true'
         working-directory: apps/cms
+        env:
+          DATABASE_URL: postgres://inaply:inaply_ci_password@127.0.0.1:5432/inaply_ci
         run: |
           bun install --frozen-lockfile || bun install
+          bun run db:migrate
           bun run typecheck
+          bun run lint
           bun test
           bun run build
 
