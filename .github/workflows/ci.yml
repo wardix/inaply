@@ -26,7 +26,7 @@ jobs:
       - name: Validate contracts/api-v1.yaml (OpenAPI 3.0.3)
         run: python3 contracts/validate_openapi.py contracts/api-v1.yaml
 
-  gateway-test:
+  gateway-unit:
     name: gateway-test (Go ${{ matrix.go-version }})
     runs-on: ubuntu-latest
     strategy:
@@ -61,6 +61,16 @@ jobs:
 
       - name: Build gateway binary
         run: go build ./cmd/gateway
+
+  # Single required check for branch protection (matrix job names carry a Go version suffix).
+  gateway-test:
+    name: gateway-test
+    needs: gateway-unit
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all gateway matrix jobs to succeed
+        run: test "${{ needs.gateway-unit.result }}" = "success"
 
   cms-test:
     name: cms-test
