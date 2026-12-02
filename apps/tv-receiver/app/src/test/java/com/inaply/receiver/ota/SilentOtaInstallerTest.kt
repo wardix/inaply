@@ -14,11 +14,15 @@ class SilentOtaInstallerTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     @Test
     fun SilentOtaInstallerTest_VerifiesSha256BeforePackageInstall() {
         val apkBytes = "inaply-tv-receiver-v2.apk".toByteArray()
-        val digest = MessageDigest.getInstance("SHA-256").digest(apkBytes)
-        val validSha = digest.joinToString("") { "%02x".format(it) }
+        val validSha = sha256Hex(apkBytes)
 
         val apkFile = File(tempFolder.root, "update.apk").apply { writeBytes(apkBytes) }
         var installCalled = 0
@@ -44,7 +48,7 @@ class SilentOtaInstallerTest {
         tempFile.outputStream().use { out ->
             repeat(20) { out.write(chunk) } // > 1 MB (1.28 MB)
         }
-        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val md = MessageDigest.getInstance("SHA-256")
         tempFile.inputStream().use { input ->
             val buf = ByteArray(8192)
             while (true) {
@@ -62,5 +66,65 @@ class SilentOtaInstallerTest {
         }
         assertTrue(installer.installIfVerified(tempFile, expectedSha))
         assertTrue(installed)
+    }
+
+    @Test
+    fun `SilentOtaInstallerTest_RejectsWrongSigningCertificateEvenWhenSha256Matches`() {
+        val apkBytes = "tampered-signer-v2.apk".toByteArray()
+        val validSha = sha256Hex(apkBytes)
+        val apkFile = File(tempFolder.root, "wrong-cert.apk").apply { writeBytes(apkBytes) }
+        var installCalled = 0
+
+        val installer = SilentOtaInstaller(
+            installedVersionCode = 10L,
+            trustedReleaseCertSha256 = "aa:bb:cc:dd:ee:ff",
+            apkInspector = { ApkMetadata(signingCertSha256 = "11:22:33:44:55:66", versionCode = 11L) }
+        ) { _ ->
+            installCalled++
+            true
+        }
+
+        assertFalse(installer.installIfVerified(apkFile, validSha))
+        assertEquals(0, installCalled)
+    }
+
+    @Test
+    fun `SilentOtaInstallerTest_RejectsVersionDowngrade`() {
+        val apkBytes = "downgrade-v9.apk".toByteArray()
+        val validSha = sha256Hex(apkBytes)
+        val apkFile = File(tempFolder.root, "downgrade.apk").apply { writeBytes(apkBytes) }
+        var installCalled = 0
+
+        val installer = SilentOtaInstaller(
+            installedVersionCode = 10L,
+            trustedReleaseCertSha256 = "aabbccddeeff",
+            apkInspector = { ApkMetadata(signingCertSha256 = "AA:BB:CC:DD:EE:FF", versionCode = 9L) }
+        ) { _ ->
+            installCalled++
+            true
+        }
+
+        assertFalse(installer.installIfVerified(apkFile, validSha))
+        assertEquals(0, installCalled)
+    }
+
+    @Test
+    fun `SilentOtaInstallerTest_AcceptsValidSha256SigningCertAndHigherVersionCode`() {
+        val apkBytes = "official-release-v11.apk".toByteArray()
+        val validSha = sha256Hex(apkBytes)
+        val apkFile = File(tempFolder.root, "valid-v11.apk").apply { writeBytes(apkBytes) }
+        var installCalled = 0
+
+        val installer = SilentOtaInstaller(
+            installedVersionCode = 10L,
+            trustedReleaseCertSha256 = "AA:BB:CC:DD:EE:FF",
+            apkInspector = { ApkMetadata(signingCertSha256 = "aabbccddeeff", versionCode = 11L) }
+        ) { _ ->
+            installCalled++
+            true
+        }
+
+        assertTrue(installer.installIfVerified(apkFile, validSha))
+        assertEquals(1, installCalled)
     }
 }
