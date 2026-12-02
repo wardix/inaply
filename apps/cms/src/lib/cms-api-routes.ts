@@ -1,9 +1,11 @@
 import type { CmsRepository } from "./cms-repository";
+import { authorizePropertyAccess, type UserRole } from "./rbac";
 
 export interface ApiSession {
   userId: string;
-  role: string;
+  role: UserRole;
   propertyId: string;
+  partnerId?: string;
 }
 
 export interface ApiResponse<T = unknown> {
@@ -11,22 +13,32 @@ export interface ApiResponse<T = unknown> {
   body: T;
 }
 
-const FO_ROLES = new Set(["hotel_fo", "hotel_gm", "super_admin"]);
+const FO_ROLES = new Set<UserRole>(["hotel_fo", "hotel_gm", "super_admin", "partner_admin"]);
 
 export function createCmsApiHandlers(repo: CmsRepository) {
   return {
     async foCheckOut(input: {
       session: ApiSession | null;
       propertyId: string;
+      partnerId?: string;
       roomNumber: string;
     }): Promise<ApiResponse> {
       if (!input.session) {
         return { status: 401, body: { error: "Unauthorized" } };
       }
-      if (
-        !FO_ROLES.has(input.session.role) ||
-        input.session.propertyId !== input.propertyId
-      ) {
+      if (!FO_ROLES.has(input.session.role)) {
+        return { status: 403, body: { error: "Forbidden" } };
+      }
+      const authz = authorizePropertyAccess(
+        {
+          id: input.session.userId,
+          role: input.session.role,
+          propertyId: input.session.propertyId,
+          partnerId: input.session.partnerId,
+        },
+        { id: input.propertyId, partnerId: input.partnerId }
+      );
+      if (authz.status === 403) {
         return { status: 403, body: { error: "Forbidden" } };
       }
       const ok = repo.setRoomStatus(input.propertyId, input.roomNumber, "vacant");

@@ -138,6 +138,7 @@ CREATE TABLE signage_schedules (
     playlist_id TEXT NOT NULL,
     start_hour  INT NOT NULL CHECK (start_hour >= 0 AND start_hour < 24),
     end_hour    INT NOT NULL CHECK (end_hour > 0 AND end_hour <= 24),
+    CHECK (end_hour > start_hour),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_signage_schedules_property ON signage_schedules(property_id, zone);
@@ -170,7 +171,7 @@ CREATE TABLE room_orders (
     property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
     room_number TEXT NOT NULL,
     total_minor BIGINT NOT NULL CHECK (total_minor >= 0),
-    status      TEXT NOT NULL DEFAULT 'pending',
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'preparing', 'delivered', 'cancelled')),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX idx_room_orders_property_room ON room_orders(property_id, room_number);

@@ -13,6 +13,14 @@ export interface MeetingSessionRecord {
   backdropTitle: string;
 }
 
+export interface RoomOrderRecord {
+  orderId: string;
+  propertyId: string;
+  roomNumber: string;
+  totalMinor: number;
+  status: "pending" | "preparing" | "delivered" | "cancelled";
+}
+
 export interface IptvChannelRecord {
   propertyId: string;
   channelId: string;
@@ -20,14 +28,24 @@ export interface IptvChannelRecord {
   streamUrl: string;
 }
 
+export interface CloudSyncDelta {
+  seq: number;
+  ads: string[];
+  messages: string[];
+  force_checkout_rooms: string[];
+  receivers: Array<Record<string, unknown>>;
+}
+
 export interface CmsRepository {
   verifyGatewayToken(propertyId: string, token: string): boolean;
   setRoomStatus(propertyId: string, roomNumber: string, status: "vacant" | "occupied"): boolean;
-  getDelta(propertyId: string, sinceSeq: number): { seq: number; force_checkout_rooms: string[] };
+  getDelta(propertyId: string, sinceSeq: number): CloudSyncDelta;
   upsertSignageSchedule(record: SignageScheduleRecord): void;
   listSignageSchedules(propertyId: string): SignageScheduleRecord[];
   upsertMeetingSession(record: MeetingSessionRecord): void;
   listMeetingSessions(propertyId: string): MeetingSessionRecord[];
+  upsertRoomOrder(record: RoomOrderRecord): void;
+  listRoomOrders(propertyId: string): RoomOrderRecord[];
   upsertIptvChannel(record: IptvChannelRecord): void;
   listIptvChannels(propertyId: string): IptvChannelRecord[];
 }
@@ -35,10 +53,13 @@ export interface CmsRepository {
 export function createInMemoryCmsRepository() {
   const gatewayTokens = new Map<string, string>();
   const rooms = new Map<string, "vacant" | "occupied">();
-  const forceCheckoutRoomsByProp = new Map<string, string[]>();
-  const signageSchedules: SignageScheduleRecord[] = [];
-  const meetingSessions: MeetingSessionRecord[] = [];
-  const iptvChannels: IptvChannelRecord[] = [];
+  const deltaLogByProp = new Map<string, Array<{ seq: number; forceCheckoutRoom?: string }>>();
+  let globalSeq = 0;
+
+  const signageSchedules = new Map<string, SignageScheduleRecord>();
+  const meetingSessions = new Map<string, MeetingSessionRecord>();
+  const roomOrders = new Map<string, RoomOrderRecord>();
+  const iptvChannels = new Map<string, IptvChannelRecord>();
 
   return {
     seedGatewayToken(propertyId: string, token: string): void {
@@ -59,42 +80,62 @@ export function createInMemoryCmsRepository() {
       if (!rooms.has(key)) return false;
       rooms.set(key, status);
       if (status === "vacant") {
-        const list = forceCheckoutRoomsByProp.get(propertyId) ?? [];
-        list.push(roomNumber);
-        forceCheckoutRoomsByProp.set(propertyId, list);
+        const list = deltaLogByProp.get(propertyId) ?? [];
+        list.push({ seq: ++globalSeq, forceCheckoutRoom: roomNumber });
+        deltaLogByProp.set(propertyId, list);
       }
       return true;
     },
 
-    getDelta(propertyId: string, sinceSeq: number): { seq: number; force_checkout_rooms: string[] } {
+    getDelta(propertyId: string, sinceSeq: number): CloudSyncDelta {
+      const events = (deltaLogByProp.get(propertyId) ?? []).filter((e) => e.seq > sinceSeq);
+      const maxSeq = events.length > 0 ? events[events.length - 1].seq : sinceSeq;
+      const force_checkout_rooms = events
+        .map((e) => e.forceCheckoutRoom)
+        .filter((r): r is string => Boolean(r));
       return {
-        seq: sinceSeq + 1,
-        force_checkout_rooms: [...(forceCheckoutRoomsByProp.get(propertyId) ?? [])],
+        seq: maxSeq,
+        ads: [],
+        messages: [],
+        force_checkout_rooms,
+        receivers: [],
       };
     },
 
     upsertSignageSchedule(record: SignageScheduleRecord): void {
-      signageSchedules.push({ ...record });
+      const k = `${record.propertyId}:${record.zone}:${record.startHour}:${record.endHour}`;
+      signageSchedules.set(k, { ...record });
     },
 
     listSignageSchedules(propertyId: string): SignageScheduleRecord[] {
-      return signageSchedules.filter((s) => s.propertyId === propertyId);
+      return [...signageSchedules.values()].filter((s) => s.propertyId === propertyId);
     },
 
     upsertMeetingSession(record: MeetingSessionRecord): void {
-      meetingSessions.push({ ...record });
+      const k = `${record.propertyId}:${record.meetingRoomId}`;
+      meetingSessions.set(k, { ...record });
     },
 
     listMeetingSessions(propertyId: string): MeetingSessionRecord[] {
-      return meetingSessions.filter((m) => m.propertyId === propertyId);
+      return [...meetingSessions.values()].filter((m) => m.propertyId === propertyId);
+    },
+
+    upsertRoomOrder(record: RoomOrderRecord): void {
+      const k = `${record.propertyId}:${record.orderId}`;
+      roomOrders.set(k, { ...record });
+    },
+
+    listRoomOrders(propertyId: string): RoomOrderRecord[] {
+      return [...roomOrders.values()].filter((o) => o.propertyId === propertyId);
     },
 
     upsertIptvChannel(record: IptvChannelRecord): void {
-      iptvChannels.push({ ...record });
+      const k = `${record.propertyId}:${record.channelId}`;
+      iptvChannels.set(k, { ...record });
     },
 
     listIptvChannels(propertyId: string): IptvChannelRecord[] {
-      return iptvChannels.filter((c) => c.propertyId === propertyId);
+      return [...iptvChannels.values()].filter((c) => c.propertyId === propertyId);
     },
   };
 }
