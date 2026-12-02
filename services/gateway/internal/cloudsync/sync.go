@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/inaply/gateway/internal/models"
 )
 
 type Delta struct {
-	Seq                int64    `json:"seq"`
-	Ads                []string `json:"ads"`
-	Messages           []string `json:"messages"`
-	ForceCheckoutRooms []string `json:"force_checkout_rooms"`
+	Seq                int64                   `json:"seq"`
+	Ads                []string                `json:"ads"`
+	Messages           []string                `json:"messages"`
+	ForceCheckoutRooms []string                `json:"force_checkout_rooms"`
+	Receivers          []models.ReceiverDevice `json:"receivers,omitempty"`
 }
 
 // Client connects outbound from the On-Premise Gateway to Cloud CMS.

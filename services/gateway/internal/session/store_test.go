@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/inaply/gateway/internal/cloudsync"
 	"github.com/inaply/gateway/internal/firewall"
 	"github.com/inaply/gateway/internal/models"
 )
@@ -403,5 +404,55 @@ func TestMeetingRoomIsolation(t *testing.T) {
 	}
 	if hasB {
 		t.Fatalf("presenter in MEETING-A must NOT reach MEETING-B projector 10.10.20.202")
+	}
+}
+
+func TestStore_ApplyCloudDeltaIsIdempotentAndSyncsReceivers(t *testing.T) {
+	fw := firewall.NewMemoryDriver()
+	store := NewStore(fw, nil)
+	store.SeedDemoProperty()
+	store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
+	if _, err := store.PairViaPortal("301", "Alice", "10.10.30.10", "aa:bb:cc:00:00:01"); err != nil {
+		t.Fatalf("PairViaPortal failed: %v", err)
+	}
+
+	delta := &cloudsync.Delta{
+		Seq:                10,
+		ForceCheckoutRooms: []string{"301"},
+		Receivers: []models.ReceiverDevice{
+			{
+				DeviceID:    "tv-lobby-1",
+				RoomNumber:  "",
+				Label:       "Lobby Sign",
+				IP:          "10.10.20.50",
+				Mode:        "signage",
+				Orientation: "portrait",
+				Status:      "online",
+			},
+			{
+				DeviceID:   "proj-ballroom-a",
+				RoomNumber: "MEETING-A",
+				Label:      "Ballroom A",
+				IP:         "10.10.20.51",
+				Mode:       "meeting_room",
+				Status:     "online",
+			},
+		},
+	}
+
+	// Apply twice -> idempotent, no duplicate receivers, room 301 checked out
+	if applied := store.ApplyCloudDelta(delta); !applied {
+		t.Fatalf("expected first ApplyCloudDelta(seq=10) to apply")
+	}
+	if applied := store.ApplyCloudDelta(delta); applied {
+		t.Fatalf("expected duplicate ApplyCloudDelta(seq=10) to be idempotent (false)")
+	}
+
+	if room, _ := store.ReceiversForGuestIP("10.10.30.10"); room != nil {
+		t.Fatalf("expected room 301 guest to be checked out by force_checkout_rooms")
+	}
+	state, err := store.TVState("tv-lobby-1")
+	if err != nil || state.Mode != "signage" || state.Orientation != "portrait" {
+		t.Fatalf("expected synced signage receiver, got state=%+v err=%v", state, err)
 	}
 }

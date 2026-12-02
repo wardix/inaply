@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/inaply/gateway/internal/cloudsync"
 	"github.com/inaply/gateway/internal/firewall"
 	"github.com/inaply/gateway/internal/models"
 )
@@ -39,8 +40,9 @@ type Store struct {
 	ads       []models.AdCampaign
 	messages  []models.GuestMessage
 	fw        firewall.Driver
-	persist   PersistHook
-	nowFn     func() time.Time
+	persist     PersistHook
+	lastSyncSeq int64
+	nowFn       func() time.Time
 }
 
 func NewStore(fw firewall.Driver, persist PersistHook) *Store {
@@ -281,6 +283,35 @@ func (s *Store) persistLocked() error {
 		return nil
 	}
 	return s.persist(s.snapshotLocked())
+}
+
+func (s *Store) LastSyncSeq() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.lastSyncSeq
+}
+
+// ApplyCloudDelta idempotently applies a Cloud CMS delta (force checkouts & receiver registrations).
+func (s *Store) ApplyCloudDelta(delta *cloudsync.Delta) bool {
+	if delta == nil {
+		return false
+	}
+	s.mu.Lock()
+	if delta.Seq <= s.lastSyncSeq {
+		s.mu.Unlock()
+		return false
+	}
+	for _, rcv := range delta.Receivers {
+		copyRcv := rcv
+		s.receivers[rcv.DeviceID] = &copyRcv
+	}
+	s.lastSyncSeq = delta.Seq
+	s.mu.Unlock()
+
+	for _, roomNum := range delta.ForceCheckoutRooms {
+		_, _ = s.CheckOut(roomNum)
+	}
+	return true
 }
 
 func (s *Store) UpsertRoom(room models.Room) {
