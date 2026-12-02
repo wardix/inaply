@@ -222,7 +222,7 @@ func TestRadiusAccountingWebhook_AuthAndSync(t *testing.T) {
 
 	// Seed room 301 and guest session
 	store.SeedDemoProperty()
-	store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
+	_, _ = store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
 	if _, err := store.PairViaPortal("301", "Alice", "10.10.30.10", "aa:bb:cc:dd:ee:01"); err != nil {
 		t.Fatalf("PairViaPortal failed: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestPairViaPortal_SignageDeviceReturns403(t *testing.T) {
 	fw := firewall.NewMemoryDriver()
 	store := session.NewStore(fw, nil)
 	store.SeedDemoProperty()
-	store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
+	_, _ = store.CheckIn("301", "Alice", models.SegmentVIP, time.Time{})
 	store.UpsertReceiver(models.ReceiverDevice{
 		DeviceID:    "tv-lobby-1",
 		RoomNumber:  "301",
