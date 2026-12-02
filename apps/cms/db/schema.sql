@@ -126,3 +126,62 @@ CREATE INDEX idx_rooms_property ON rooms(property_id);
 CREATE INDEX idx_receivers_room ON receivers(room_id);
 CREATE INDEX idx_stays_active ON guest_stays(property_id, room_id) WHERE status = 'checked_in';
 CREATE INDEX idx_ads_property_active ON ad_campaigns(property_id) WHERE is_active = true;
+
+-- ============================================================
+-- Phase 4: Ecosystem (Signage, Meeting Rooms, F&B, IPTV)
+-- ============================================================
+
+CREATE TABLE signage_schedules (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    zone        TEXT NOT NULL,
+    playlist_id TEXT NOT NULL,
+    start_hour  INT NOT NULL CHECK (start_hour >= 0 AND start_hour < 24),
+    end_hour    INT NOT NULL CHECK (end_hour > 0 AND end_hour <= 24),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_signage_schedules_property ON signage_schedules(property_id, zone);
+
+CREATE TABLE meeting_sessions (
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id     UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    meeting_room_id TEXT NOT NULL,
+    session_code    TEXT NOT NULL,
+    backdrop_title  TEXT NOT NULL DEFAULT '',
+    expires_at      TIMESTAMPTZ NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(property_id, meeting_room_id)
+);
+CREATE INDEX idx_meeting_sessions_property ON meeting_sessions(property_id);
+
+CREATE TABLE room_service_catalog (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    item_id     TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    price_minor BIGINT NOT NULL CHECK (price_minor >= 0),
+    active      BOOLEAN NOT NULL DEFAULT true,
+    UNIQUE(property_id, item_id)
+);
+CREATE INDEX idx_room_service_catalog_property ON room_service_catalog(property_id);
+
+CREATE TABLE room_orders (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    room_number TEXT NOT NULL,
+    total_minor BIGINT NOT NULL CHECK (total_minor >= 0),
+    status      TEXT NOT NULL DEFAULT 'pending',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_room_orders_property_room ON room_orders(property_id, room_number);
+
+CREATE TABLE iptv_channels (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    property_id      UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+    channel_id       TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    stream_url       TEXT NOT NULL,
+    allowed_packages TEXT[] NOT NULL DEFAULT ARRAY['basic'],
+    UNIQUE(property_id, channel_id)
+);
+CREATE INDEX idx_iptv_channels_property ON iptv_channels(property_id);
