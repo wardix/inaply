@@ -1,6 +1,8 @@
 export type PairingMode = "portal" | "radius" | "qr_pin" | "fo_manual";
 export type GuestSegment = "leisure" | "corporate" | "vip";
 export type MessagePriority = "normal" | "urgent" | "emergency";
+export type ReceiverMode = "room_tv" | "signage" | "meeting_room";
+export type DisplayOrientation = "landscape" | "portrait";
 
 export interface PairResult {
   session_id: string;
@@ -34,7 +36,10 @@ export interface GuestMessageItem {
 export interface TVBackdropState {
   room_number: string;
   device_id: string;
+  device_status?: string;
   device_label: string;
+  mode?: ReceiverMode;
+  orientation?: DisplayOrientation;
   occupied: boolean;
   guest_name?: string;
   segment: GuestSegment;

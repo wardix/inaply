@@ -80,9 +80,9 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Run Android TV unit tests
+      - name: Run Android TV unit tests, lint, and debug build
         if: steps.check.outputs.ready == 'true'
         working-directory: apps/tv-receiver
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest
+          ./gradlew testDebugUnitTest lintDebug assembleDebug
