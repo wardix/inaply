@@ -1,3 +1,5 @@
+import type { PropertyRecord } from "./rbac";
+
 export interface SignageScheduleRecord {
   propertyId: string;
   zone: string;
@@ -37,6 +39,7 @@ export interface CloudSyncDelta {
 }
 
 export interface CmsRepository {
+  getProperty(propertyId: string): PropertyRecord | null;
   verifyGatewayToken(propertyId: string, token: string): boolean;
   setRoomStatus(propertyId: string, roomNumber: string, status: "vacant" | "occupied"): boolean;
   getDelta(propertyId: string, sinceSeq: number): CloudSyncDelta;
@@ -51,6 +54,7 @@ export interface CmsRepository {
 }
 
 export function createInMemoryCmsRepository() {
+  const properties = new Map<string, PropertyRecord>();
   const gatewayTokens = new Map<string, string>();
   const rooms = new Map<string, "vacant" | "occupied">();
   const deltaLogByProp = new Map<string, Array<{ seq: number; forceCheckoutRoom?: string }>>();
@@ -62,11 +66,26 @@ export function createInMemoryCmsRepository() {
   const iptvChannels = new Map<string, IptvChannelRecord>();
 
   return {
+    seedProperty(property: PropertyRecord): void {
+      properties.set(property.id, { ...property });
+    },
+
+    getProperty(propertyId: string): PropertyRecord | null {
+      return properties.get(propertyId) ?? null;
+    },
+
     seedGatewayToken(propertyId: string, token: string): void {
       gatewayTokens.set(propertyId, token);
     },
 
     seedRoom(propertyId: string, roomNumber: string, status: "vacant" | "occupied"): void {
+      if (!properties.has(propertyId)) {
+        properties.set(propertyId, {
+          id: propertyId,
+          partnerId: "default-partner",
+          name: propertyId,
+        });
+      }
       rooms.set(`${propertyId}:${roomNumber}`, status);
     },
 

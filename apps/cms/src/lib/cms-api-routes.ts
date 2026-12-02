@@ -20,7 +20,6 @@ export function createCmsApiHandlers(repo: CmsRepository) {
     async foCheckOut(input: {
       session: ApiSession | null;
       propertyId: string;
-      partnerId?: string;
       roomNumber: string;
     }): Promise<ApiResponse> {
       if (!input.session) {
@@ -29,6 +28,10 @@ export function createCmsApiHandlers(repo: CmsRepository) {
       if (!FO_ROLES.has(input.session.role)) {
         return { status: 403, body: { error: "Forbidden" } };
       }
+      const property = repo.getProperty(input.propertyId);
+      if (!property) {
+        return { status: 404, body: { error: "Property not found" } };
+      }
       const authz = authorizePropertyAccess(
         {
           id: input.session.userId,
@@ -36,7 +39,7 @@ export function createCmsApiHandlers(repo: CmsRepository) {
           propertyId: input.session.propertyId,
           partnerId: input.session.partnerId,
         },
-        { id: input.propertyId, partnerId: input.partnerId }
+        property
       );
       if (authz.status === 403) {
         return { status: 403, body: { error: "Forbidden" } };

@@ -5,6 +5,7 @@ import { createCmsApiHandlers } from "./cms-api-routes";
 describe("CMS API Routes", () => {
   test("rejects unauthenticated (401), cross-property (403), invalid gateway token (401), and executes valid CRUD/sync", async () => {
     const repo = createInMemoryCmsRepository();
+    repo.seedProperty({ id: "prop-1", partnerId: "partner-a", name: "Grand Hotel" });
     repo.seedGatewayToken("prop-1", "valid-gw-token");
     repo.seedRoom("prop-1", "301", "occupied");
 
@@ -25,6 +26,14 @@ describe("CMS API Routes", () => {
       roomNumber: "301",
     });
     expect(crossPropRes.status).toBe(403);
+
+    // 2b. Cross-partner partner_admin request -> 403
+    const crossPartnerRes = await handlers.foCheckOut({
+      session: { userId: "u-pa", role: "partner_admin", propertyId: "prop-2", partnerId: "partner-b" },
+      propertyId: "prop-1",
+      roomNumber: "301",
+    });
+    expect(crossPartnerRes.status).toBe(403);
 
     // 3. Invalid gateway token on /api/v1/sync/delta -> 401
     const badGwRes = await handlers.syncDelta({
